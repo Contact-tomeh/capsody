@@ -1,0 +1,21 @@
+# Quand on pousse une étiquette « v0.3.0 », compile le programme et prépare la version en brouillon.
+name: Version
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  compile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add x86_64-pc-windows-gnu
+      # Pas de chemins de dossiers personnels dans le programme publié.
+      - run: |
+          echo "RUSTFLAGS=--remap-path-prefix=$env:USERPROFILE\.cargo=lib --remap-path-prefix=$env:GITHUB_WORKSPACE=." >> $env:GITHUB_ENV
+      - run: cargo test --release --target x86_64-pc-windows-gnu
+      - run: cargo build --release --locked --target x86_64-pc-windows-gnu
+      - run: gh release create "$env:GITHUB_REF_NAME" target/x86_64-pc-windows-gnu/release/capsody.exe --draft --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

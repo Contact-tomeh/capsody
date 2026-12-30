@@ -1,0 +1,30 @@
+name: Problème / Bug
+description: Quelque chose ne marche pas. / Something does not work.
+labels: [bug]
+body:
+  - type: textarea
+    id: souci
+    attributes:
+      label: Ce qui se passe / What happens
+      description: Ce que tu as fait, ce que tu attendais, ce que tu as eu. Une capture aide beaucoup. / What you did, what you expected, what you got. A screenshot helps a lot.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version de Capsody / App version
+      description: Paramètres, onglet Infos. / Settings, Infos tab.
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows
+      options: ["Windows 11", "Windows 10"]
+    validations:
+      required: true
+  - type: input
+    id: appli
+    attributes:
+      label: Appli qui jouait / App that was playing
+      placeholder: Apple Music, Spotify, YouTube...

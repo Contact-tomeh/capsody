@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question ou besoin d'aide / Question or help
+    url: https://github.com/Contact-tomeh/capsody/discussions/categories/q-a
+    about: Pose ta question ici, tout le monde peut répondre. / Ask here, anyone can answer.
