@@ -166,11 +166,39 @@ fn fenetres(appli: &str, titre: &str) -> Vec<(HWND, bool)> {
 fn est_apple(appli: &str) -> bool {
     appli.contains("AppleMusic")
 }
+/// L'accessibilité de Windows, sans son habitude d'activer la fenêtre dont on touche un bouton.
+unsafe fn discret() -> Result<IUIAutomation> {
+    if let Ok(ui) = CoCreateInstance::<_, IUIAutomation2>(&CUIAutomation8, None, CLSCTX_ALL) {
+        let _ = ui.SetAutoSetFocus(false);
+        return ui.cast();
+    }
+    CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)
+}
+/// Si l'appli passe quand même devant, on remet tout de suite la fenêtre où tu étais.
+unsafe fn sans_deranger<T>(h: HWND, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    let (avant, reduite) = (GetForegroundWindow(), IsIconic(h).as_bool());
+    let r = f();
+    if avant != h {
+        for _ in 0..10 {
+            if GetForegroundWindow() == h {
+                if reduite {
+                    let _ = ShowWindow(h, SW_SHOWMINNOACTIVE);
+                }
+                if !avant.is_invalid() {
+                    let _ = SetForegroundWindow(avant);
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    r
+}
 /// Apple Music refuse l'avancement demandé par Windows. On déplace donc son propre curseur,
 /// comme le ferait un lecteur d'écran. Une mise à jour d'Apple peut casser ça.
 fn avance_apple(appli: &str, k: f64) -> Result<bool> {
     unsafe {
-        let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)?;
+        let ui = discret()?;
         for (h, _) in fenetres(appli, "") {
             let Ok(r) = ui.ElementFromHandle(h) else { continue };
             for id in ["LCDScrubber", "Scrubber"] {
@@ -178,7 +206,7 @@ fn avance_apple(appli: &str, k: f64) -> Result<bool> {
                 let Ok(e) = r.FindFirst(TreeScope_Descendants, &c) else { continue };
                 let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(UIA_RangeValuePatternId) else { continue };
                 let (a, b) = (p.CurrentMinimum()?, p.CurrentMaximum()?);
-                if b > a && p.SetValue(a + (b - a) * k.clamp(0., 1.)).is_ok() {
+                if b > a && sans_deranger(h, || p.SetValue(a + (b - a) * k.clamp(0., 1.))).is_ok() {
                     return Ok(true);
                 }
             }
@@ -190,14 +218,14 @@ fn avance_apple(appli: &str, k: f64) -> Result<bool> {
 /// Bouton à bascule d'Apple Music (aléatoire, répétition). Renvoie son état, après l'avoir pressé si demandé.
 fn bouton_apple(appli: &str, id: &str, presse: bool) -> Option<u8> {
     unsafe {
-        let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL).ok()?;
+        let ui = discret().ok()?;
         for (h, _) in fenetres(appli, "") {
             let Ok(r) = ui.ElementFromHandle(h) else { continue };
             let c = ui.CreatePropertyCondition(UIA_AutomationIdPropertyId, &windows::Win32::System::Variant::VARIANT::from(BSTR::from(id))).ok()?;
             let Ok(e) = r.FindFirst(TreeScope_Descendants, &c) else { continue };
             let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) else { continue };
             if presse {
-                p.Toggle().ok()?;
+                sans_deranger(h, || p.Toggle()).ok()?;
             }
             return p.CurrentToggleState().ok().map(|s| s.0.clamp(0, 2) as u8);
         }

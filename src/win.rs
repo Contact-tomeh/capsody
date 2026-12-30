@@ -1516,13 +1516,16 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         ICONE => match lp.0 as u32 {
             WM_RBUTTONUP => menu(h),
             NIN_BALLOONUSERCLICK if NOUVELLE.lock().unwrap().is_some() => ouvre_reglages(h, 6),
-            WM_LBUTTONUP => drop(avec(|a| {
-                // Cachée par le silence, un clic la ramène au lieu de la masquer pour de bon.
-                a.cfg.visible = !a.cfg.visible || a.silence;
-                a.actif = Instant::now();
-                enregistre(&a.cfg);
-                a.regle();
-            })),
+            // Un clic ouvre les paramètres, et ramène la gélule si elle était cachée.
+            WM_LBUTTONUP => {
+                avec(|a| {
+                    a.cfg.visible = true;
+                    a.actif = Instant::now();
+                    enregistre(&a.cfg);
+                    a.regle();
+                });
+                ouvre_reglages(h, 1);
+            }
             _ => {}
         },
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => drop(avec(|a| {
