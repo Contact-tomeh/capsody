@@ -1,4 +1,5 @@
 //! Fenêtre, écrans, barre des tâches, souris et menu.
+use crate::langue::{anglais, tr};
 use crate::media::{boucle, lance as ouvre_page, verifie_version, Cmd, Etat, Verif, DEPOT, GRANDE, LIENS, NOUVELLE, VOL_PC};
 use crate::regl::{self, Act, Ton, HR, LR, PLACES};
 use crate::ui::*;
@@ -6,10 +7,12 @@ use std::cell::RefCell;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::core::{w, Interface, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_CLOAKED, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::DataExchange::*;
@@ -28,6 +31,8 @@ const MAJ: u32 = WM_APP + 1;
 const ICONE: u32 = WM_APP + 2;
 const REVEIL: u32 = WM_APP + 3;
 const VERSION: u32 = WM_APP + 4;
+const PREMIER: u32 = WM_APP + 5;
+const T_ORDRE: usize = 8;
 const T_VOL: usize = 5;
 const T_MESSAGE: usize = 7;
 const T_VERSION: usize = 6;
@@ -94,6 +99,8 @@ struct App {
     defile: bool,
     regl: Option<Regl>,
     couvre: Option<isize>,
+    barre_perdue: u8,
+    plein: u8,
 }
 /// Fenêtre de paramètres ouverte.
 struct Regl {
@@ -119,6 +126,30 @@ impl Regl {
             } else {
                 SetTimer(Some(self.hwnd), T_MESSAGE, 2600, None);
             }
+        }
+    }
+}
+static CIBLE: AtomicIsize = AtomicIsize::new(0);
+static BARRE: AtomicIsize = AtomicIsize::new(0);
+/// Windows nous prévient quand une fenêtre passe devant ou quand la barre des tâches bouge.
+/// La gélule réagit tout de suite, sans attendre son passage régulier.
+unsafe extern "system" fn change_devant(_: HWINEVENTHOOK, ev: u32, h: HWND, objet: i32, _: i32, _: u32, _: u32) {
+    if ev == EVENT_SYSTEM_FOREGROUND || (objet == 0 && h.0 as isize == BARRE.load(Relaxed)) {
+        let _ = PostMessageW(Some(HWND(CIBLE.load(Relaxed) as _)), PREMIER, WPARAM(0), LPARAM(0));
+    }
+}
+fn ecoute_fenetres(moi: HWND, tout: bool) {
+    unsafe {
+        CIBLE.store(moi.0 as isize, Relaxed);
+        let f = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        if tout {
+            let _ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(change_devant), 0, 0, f);
+        }
+        if let Ok(b) = FindWindowW(w!("Shell_TrayWnd"), None) {
+            BARRE.store(b.0 as isize, Relaxed);
+            let mut p = 0;
+            let fil = GetWindowThreadProcessId(b, Some(&mut p));
+            let _ = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(change_devant), p, fil, f);
         }
     }
 }
@@ -256,8 +287,15 @@ fn barre_de(e: &Ecran) -> Option<(HWND, RECT)> {
         }
         for h in v {
             let mut r = RECT::default();
-            // Cachée, la barre dépasse de l'écran : on demande donc l'écran le plus proche.
-            if GetWindowRect(h, &mut r).is_ok() && MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize == e.h {
+            if GetWindowRect(h, &mut r).is_err() {
+                continue;
+            }
+            // Masquée, la barre glisse sous le bas de son écran, parfois sur l'écran d'en dessous.
+            // On la reconnaît à sa largeur et à sa distance du bas, pas à l'écran où elle se trouve.
+            let (lb, hb) = (r.right - r.left, r.bottom - r.top);
+            let en_bas = lb > hb * 4 && (r.left - e.r.left).abs() < 8 && (r.right - e.r.right).abs() < 8 && r.bottom >= e.r.bottom - 4 && r.bottom <= e.r.bottom + hb + 4;
+            let ailleurs = lb <= hb * 4 || r.bottom < e.r.bottom - 4;
+            if en_bas || (ailleurs && MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize == e.h) {
                 return Some((h, r));
             }
         }
@@ -362,6 +400,14 @@ fn devant_nous(moi: HWND, ombre: HWND) -> Option<HWND> {
     }
 }
 
+fn choisit_langue(c: &Cfg) {
+    anglais(match c.langue.as_str() {
+        "fr" => false,
+        "en" => true,
+        _ => (unsafe { GetUserDefaultUILanguage() } & 0x3ff) != 0x0c,
+    });
+}
+
 impl App {
     fn anime(&self) -> bool {
         self.p != if self.ouvert { 1. } else { 0. } || self.va != if self.vol_ouvert { 1. } else { 0. }
@@ -392,6 +438,7 @@ impl App {
         self.rythme();
     }
     fn regle(&mut self) {
+        choisit_langue(&self.cfg);
         VOL_PC.store(self.cfg.vol_pc, Relaxed);
         LIENS.store(self.cfg.liens, Relaxed);
         self.repeint();
@@ -433,12 +480,21 @@ impl App {
     /// Passage régulier : écrans, barre des tâches, plein écran, premier plan.
     fn veille(&mut self, force: bool) {
         let Some(p) = calcule_pose(&self.cfg) else { return };
+        // La barre des tâches disparaît un instant quand Windows la redessine : on attend 2 secondes avant de déménager.
+        if !force && self.cfg.place == "k" && self.pose.barre.is_some() && p.barre.is_none() && self.barre_perdue < 8 {
+            self.barre_perdue += 1;
+            return;
+        }
+        self.barre_perdue = 0;
+        // Pendant un changement de fenêtre, Windows en montre parfois une qui couvre tout l'écran.
+        // Un vrai plein écran, lui, dure.
+        self.plein = if self.cfg.cache_plein_ecran && plein_ecran(&p.zone, self.hwnd) { (self.plein + 1).min(4) } else { 0 };
         let change = p != self.pose;
         self.pose = p;
         let claire = reg_u32(CLE_THEME, w!("SystemUsesLightTheme")).unwrap_or(0) == 1;
         let change = change || claire != self.barre_claire;
         self.barre_claire = claire;
-        self.cache = !self.ouvert && ((self.cfg.cache_plein_ecran && plein_ecran(&p.zone, self.hwnd)) || (self.cfg.suit_barre && p.barre.is_some() && !p.barre_visible));
+        self.cache = !self.ouvert && (self.plein >= 4 || (self.cfg.suit_barre && p.barre.is_some() && !p.barre_visible));
         let montre = self.cfg.visible && !self.cache;
         if montre != self.montre {
             self.montre = montre;
@@ -447,25 +503,36 @@ impl App {
             }
             self.affiche();
         }
-        if montre && !self.menu {
-            // On ne remonte la gélule qu'une fois par fenêtre qui la couvre. La remonter en boucle
-            // bousculait l'ordre des fenêtres de Windows.
-            let d = devant_nous(self.hwnd, self.hombre).map(|h| h.0 as isize);
-            if d.is_some() && d != self.couvre {
-                unsafe {
-                    let f = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING;
-                    let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, f);
-                    let _ = SetWindowPos(self.hombre, Some(self.hwnd), 0, 0, 0, 0, f);
-                }
-            }
-            self.couvre = d;
-        }
+        self.remonte();
         let sec = self.position() as i64;
         if change || force || ((self.ouvert || self.cfg.mini) && sec != self.seconde) {
             self.seconde = sec;
             self.affiche();
         }
         self.rythme();
+    }
+    /// Repasse devant ce qui couvre la gélule. Si une fenêtre reste devant malgré tout, on n'insiste pas.
+    fn remonte(&mut self) {
+        if !self.montre || self.menu {
+            return;
+        }
+        let voit = |a: &App| devant_nous(a.hwnd, a.hombre).map(|h| h.0 as isize);
+        let d = voit(self);
+        if d.is_none() || d == self.couvre {
+            self.couvre = d;
+            return;
+        }
+        for ordre in [HWND_TOPMOST, HWND_TOP] {
+            unsafe {
+                let f = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+                let _ = SetWindowPos(self.hwnd, Some(ordre), 0, 0, 0, 0, f);
+                let _ = SetWindowPos(self.hombre, Some(self.hwnd), 0, 0, 0, 0, f);
+            }
+            if voit(self) != d {
+                break;
+            }
+        }
+        self.couvre = voit(self).filter(|n| Some(*n) == d);
     }
     fn position(&self) -> f64 {
         if self.glisse == Some(Hit::Position) {
@@ -721,6 +788,7 @@ impl App {
             },
             Act::Grande(v) => self.cfg.grande = v,
             Act::RaccHaut(v) => self.cfg.raccourcis_haut = v,
+            Act::Langue(i) => self.cfg.langue = regl::LANGUES[i as usize].0.into(),
             Act::Accent(i) => self.cfg.accent = regl::ACCENTS.get(i as usize).map(|a| a.0).unwrap_or("windows").into(),
             Act::Verifier => {
                 dit = "Je regarde...";
@@ -852,7 +920,7 @@ fn menu(hwnd: HWND) {
     let choix = unsafe {
         let m = CreatePopupMenu().unwrap_or_default();
         for (id, t, k) in [(1usize, "Paramètres", false), (2, "Mode perf", c.perf), (3, if c.visible { "Masquer" } else { "Afficher" }, false), (4, "Quitter", false)] {
-            let t = large(t);
+            let t = large(tr(t));
             let _ = AppendMenuW(m, MF_STRING | if k { MF_CHECKED } else { MF_UNCHECKED }, id, PCWSTR(t.as_ptr()));
         }
         let mut p = POINT::default();
@@ -895,10 +963,10 @@ fn menu(hwnd: HWND) {
 /// Notification Windows, depuis l'icône près de l'heure.
 fn bulle(h: HWND, titre: &str, texte: &str) {
     let mut n = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 1, uFlags: NIF_INFO, dwInfoFlags: NIIF_INFO, ..Default::default() };
-    for (d, c) in n.szInfoTitle.iter_mut().zip(titre.encode_utf16().take(63)) {
+    for (d, c) in n.szInfoTitle.iter_mut().zip(tr(titre).encode_utf16().take(63)) {
         *d = c;
     }
-    for (d, c) in n.szInfo.iter_mut().zip(texte.encode_utf16().take(255)) {
+    for (d, c) in n.szInfo.iter_mut().zip(tr(texte).encode_utf16().take(255)) {
         *d = c;
     }
     unsafe {
@@ -937,7 +1005,8 @@ fn ouvre_reglages(parent: HWND, onglet: u8) {
         let _ = AdjustWindowRectExForDpi(&mut r, st, false, WINDOW_EX_STYLE(0), dx);
         let (w, h) = (r.right - r.left, r.bottom - r.top);
         let inst = GetModuleHandleW(None).unwrap_or_default();
-        let Ok(f) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("CapsodyReglages"), w!("Paramètres de Capsody"), st, t.left + (tw as i32 - w) / 2, t.top + (th as i32 - h) / 2, w, h, None, None, Some(inst.into()), None) else { return };
+        let titre = large(tr("Paramètres de Capsody"));
+        let Ok(f) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("CapsodyReglages"), PCWSTR(titre.as_ptr()), st, t.left + (tw as i32 - w) / 2, t.top + (th as i32 - h) / 2, w, h, None, None, Some(inst.into()), None) else { return };
         let on = windows::core::BOOL(1);
         let _ = DwmSetWindowAttribute(f, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as _, 4);
         avec(|a| a.regl = Some(Regl { hwnd: f, s, onglet, survol: None, zones: vec![], tient: None, message: String::new(), ton: Ton::Info, question: None, confirme: false }));
@@ -1127,6 +1196,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                         a.rythme();
                     }
                 }
+                T_ORDRE => {
+                    let _ = KillTimer(Some(h), T_ORDRE);
+                    a.remonte();
+                }
                 T_VERSION => {
                     SetTimer(Some(h), T_VERSION, 6 * 3_600_000, None);
                     if a.cfg.maj {
@@ -1245,6 +1318,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             SetCursor(LoadCursorW(None, if main { IDC_HAND } else { IDC_ARROW }).ok());
             return LRESULT(1);
         }
+        PREMIER => {
+            avec(|a| a.remonte());
+            // L'ordre se stabilise juste après : on revérifie une fois.
+            SetTimer(Some(h), T_ORDRE, 60, None);
+        }
         VERSION => {
             let bulle_pour = avec(|a| {
                 let n = NOUVELLE.lock().unwrap().as_ref().map(|n| n.0.clone());
@@ -1266,7 +1344,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 })
             }).flatten();
             if let Some(n) = bulle_pour {
-                bulle(h, &format!("La version {n} est sortie"), "Clique ici pour voir ce qui change.");
+                bulle(h, &tr("La version {} est sortie").replace("{}", &n), "Clique ici pour voir ce qui change.");
             }
         }
         REVEIL => {
@@ -1301,6 +1379,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         _ => {
             if avec(|a| a.msg_barre == m).unwrap_or(false) {
                 icone_zone(h, true); // l'explorateur a redémarré
+                ecoute_fenetres(h, false);
             }
             return DefWindowProcW(h, m, wp, lp);
         }
@@ -1340,19 +1419,21 @@ pub fn lance(demo: bool) {
         reprend_ancien();
         suit_exe();
         let cfg = charge();
+        choisit_langue(&cfg);
         let vide = Pose { zone: RECT::default(), marge: 0., s: 1., barre: None, x_barre: 0., a_droite: false, barre_visible: true };
         let app = App {
             hwnd, po: Polices::new(), partage: partage.clone(), etat, tx, pose: calcule_pose(&cfg).unwrap_or(vide), cfg,
             ouvert: false, p: 0., p0: 0., t0: Instant::now(), debut: Instant::now(), zones: vec![], survol: None, sur: false, suivi: false,
             glisse: None, glisse_pos: 0., vol_ouvert: false, menu: false, montre: false, cache: false, barre_claire: false, cadence: 0, seconde: -1,
             msg_barre: RegisterWindowMessageW(w!("TaskbarCreated")),
-            hombre, cle_ombre: None, va: 0., va0: 0., tva: Instant::now(), debut_titre: Instant::now(), defile: false, regl: None, couvre: None,
+            hombre, cle_ombre: None, va: 0., va0: 0., tva: Instant::now(), debut_titre: Instant::now(), defile: false, regl: None, couvre: None, barre_perdue: 0, plein: 0,
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
         icone_zone(hwnd, true);
         avec(|a| {
             a.regle();
         });
+        ecoute_fenetres(hwnd, true);
         SetTimer(Some(hwnd), T_VEILLE, 250, None);
         SetTimer(Some(hwnd), T_VERSION, 20_000, None);
         let cible = hwnd.0 as isize;

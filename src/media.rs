@@ -344,7 +344,7 @@ fn lit(s: &Session) -> Result<Media> {
         }
     }
     if m.titre.is_empty() {
-        m.titre = "Lecture en cours".into();
+        m.titre = crate::langue::tr("Lecture en cours").into();
     }
     if let Ok(t) = s.GetTimelineProperties() {
         let sec = |x: Result<windows::Foundation::TimeSpan>| x.map(|v| v.Duration as f64 / 1e7).unwrap_or(0.);

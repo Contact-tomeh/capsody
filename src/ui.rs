@@ -1,4 +1,5 @@
 //! Tout le dessin de la gélule. Aucun appel à Windows ici, donc testable partout.
+use crate::langue::tr;
 use ab_glyph::{Font, FontRef, FontVec, GlyphId, PxScale, ScaleFont};
 use kurbo::{BezPath, PathEl, RoundedRect, RoundedRectRadii, Shape};
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,7 @@ pub struct Cfg {
     pub accent: String,
     pub maj: bool, // prévenir des nouvelles versions
     pub maj_vue: String,
+    pub langue: String, // auto, fr, en
 }
 /// Raccourcis disponibles : identifiant, picto, nom, nom court.
 pub const RACC: [(&str, &str, &str, &str); 10] = [
@@ -86,6 +88,7 @@ impl Default for Cfg {
             accent: "bleu".into(),
             maj: true,
             maj_vue: String::new(),
+            langue: "auto".into(),
         }
     }
 }
@@ -626,7 +629,7 @@ pub fn dessine(v: &Vue, po: &Polices) -> Option<Image> {
             }
             let x = pad + co + 10. * z * s;
             if c.titre && bw - x - eq - pad - 14. * s >= 40. * z * s {
-                let t = if v.m.present { v.m.titre.as_str() } else { "Rien en lecture" };
+                let t = if v.m.present { v.m.titre.as_str() } else { tr("Rien en lecture") };
 let lt = bw - x - eq - pad - 14. * s;
                 let mini = c.mini && v.m.duree > 0.5;
                 let dy = if mini { -3.6 * z * s } else { 0. };
@@ -674,8 +677,8 @@ let lt = bw - x - eq - pad - 14. * s;
             }
         };
         if !v.m.present {
-            texte(&mut l, "Rien en lecture", y + 23. * s, 15., true, blanc, None);
-            texte(&mut l, "Lance un morceau ou une vidéo", y + 42. * s, 13., false, gris, None);
+            texte(&mut l, tr("Rien en lecture"), y + 23. * s, 15., true, blanc, None);
+            texte(&mut l, tr("Lance un morceau ou une vidéo"), y + 42. * s, 13., false, gris, None);
         } else {
             let sous = [v.m.artiste.as_str(), v.m.album.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
             texte(&mut l, &v.m.titre, y + 23. * s, 15., true, blanc, Some(Hit::Titre));
@@ -735,7 +738,7 @@ let lt = bw - x - eq - pad - 14. * s;
             zones.push((Hit::VolBarre, [a - 6. * s, y + 4. * s, w + 12. * s, 32. * s]));
             let (cx, cw) = (x0 + 126. * s, 44. * s);
             plein(&mut q, boite(cx, y + 8. * s, cw, 24. * s, [io.min(12. * s); 4]), [255, 255, 255, if v.survol == Some(Hit::VolCible) { 54 } else { 30 }]);
-            let n = if v.vol_appli { "Appli" } else { "PC" };
+            let n = if v.vol_appli { tr("Appli") } else { "PC" };
             po.texte(&mut q, n, cx + (cw - po.largeur(n, 12.5 * s, false)) / 2., y + 24.4 * s, 12.5 * s, false, blanc, cw);
             zones.push((Hit::VolCible, [cx, y + 4. * s, cw, 32. * s]));
             l.draw_pixmap(0, 0, q.as_ref(), &PixmapPaint { opacity: va * 2. - 1., ..Default::default() }, Transform::identity(), None);
@@ -795,7 +798,7 @@ fn grand(l: &mut Pixmap, v: &Vue, po: &Polices, bw: f32, r1: f32, acc: [u8; 3], 
     }
     let lt = w - ln - if m.present { 16. * s } else { 0. };
     let sous = [m.artiste.as_str(), m.album.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
-    let (t1, t2) = if m.present { (m.titre.as_str(), sous.as_str()) } else { ("Rien en lecture", "Lance un morceau ou une vidéo") };
+    let (t1, t2) = if m.present { (m.titre.as_str(), sous.as_str()) } else { (tr("Rien en lecture"), tr("Lance un morceau ou une vidéo")) };
     defile |= po.ligne(l, t1, x, y0 + 21. * s, 20. * s, true, blanc, lt, tt, s);
     defile |= po.ligne(l, t2, x, y0 + 44. * s, 14. * s, false, gris, w, tt, s);
     if m.present {
@@ -856,7 +859,7 @@ fn grand(l: &mut Pixmap, v: &Vue, po: &Polices, bw: f32, r1: f32, acc: [u8; 3], 
         let mut q = Pixmap::new(l.width(), l.height())?;
         let px = x + 212. * s;
         plein(&mut q, boite(px, cy - 12. * s, 44. * s, 24. * s, [io.min(12. * s); 4]), [255, 255, 255, if v.survol == Some(Hit::VolCible) { 54 } else { 30 }]);
-        let n = if v.vol_appli { "Appli" } else { "PC" };
+        let n = if v.vol_appli { tr("Appli") } else { "PC" };
         po.texte(&mut q, n, px + (44. * s - po.largeur(n, 12.5 * s, false)) / 2., cy + 4.4 * s, 12.5 * s, false, blanc, 44. * s);
         zones.push((Hit::VolCible, [px, cy - 16. * s, 44. * s, 32. * s]));
         let (a, lv) = (px + 58. * s, vx - 26. * s - px - 58. * s);
@@ -877,7 +880,7 @@ fn grand(l: &mut Pixmap, v: &Vue, po: &Polices, bw: f32, r1: f32, acc: [u8; 3], 
         let on = id == "micro" && v.micro_coupe;
         let col = if on { [20, 20, 22, 255] } else { blanc };
         plein(l, boite(x, y, lw, 40. * s, [io.min(20. * s); 4]), if on { [255; 4] } else { [255, 255, 255, if v.survol == Some(h) { 54 } else { 30 }] });
-        let t = RACC[k].3;
+        let t = tr(RACC[k].3);
         let lt = po.largeur(t, 13. * s, false);
         // Picto et mot forment un bloc, centré dans le bouton.
         let gx = x + (lw - lt - 25. * s) / 2.;
@@ -892,11 +895,11 @@ fn nom_appli(id: &str) -> String {
     let b = id.to_lowercase();
     for (k, n) in [("applemusic", "Apple Music"), ("spotify", "Spotify"), ("msedge", "Microsoft Edge"), ("chrome", "Google Chrome"), ("opera", "Opera"), ("brave", "Brave"), ("vivaldi", "Vivaldi"), ("firefox", "Firefox"), ("308046b0af4a39cb", "Firefox"), ("vlc", "VLC"), ("deezer", "Deezer"), ("tidal", "TIDAL"), ("zunemusic", "Lecteur multimédia")] {
         if b.contains(k) {
-            return n.into();
+            return tr(n).into();
         }
     }
     let n = id.split('!').next().unwrap_or("").split('_').next().unwrap_or("").trim_end_matches(".exe");
-    n.rsplit('.').next().filter(|n| !n.is_empty()).unwrap_or("En lecture").to_string()
+    n.rsplit('.').next().filter(|n| !n.is_empty()).unwrap_or(tr("En lecture")).to_string()
 }
 
 /// L'ombre vit dans sa propre fenêtre, qui laisse passer les clics. Elle est évidée sous la gélule.

@@ -1,11 +1,11 @@
-name: Idée / Idea
-description: Proposer une fonction ou une amélioration. / Suggest a feature or an improvement.
+name: Idea / Idée
+description: Suggest a feature or an improvement. / Proposer une fonction ou une amélioration.
 labels: [enhancement]
 body:
   - type: textarea
     id: idee
     attributes:
-      label: Ton idée / Your idea
-      description: Ce que tu aimerais, et à quoi ça te servirait. / What you would like, and what it would help you do.
+      label: Your idea / Ton idée
+      description: What you would like, and what it would help you do. / Ce que tu aimerais, et à quoi ça te servirait.
     validations:
       required: true

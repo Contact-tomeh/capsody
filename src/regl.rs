@@ -1,4 +1,5 @@
 //! Fenêtre de paramètres : dessin et zones cliquables. Aucun appel à Windows ici.
+use crate::langue::tr;
 use crate::ui::*;
 use tiny_skia::*;
 
@@ -18,6 +19,7 @@ pub const AIDE: [(&str, &str); 8] = [
 ];
 /// Couleurs d'accent, les mêmes que Camerist, plus celle de Windows.
 pub const ACCENTS: [(&str, [u8; 3]); 6] = [("bleu", [61, 122, 245]), ("violet", [122, 92, 240]), ("vert", [18, 154, 107]), ("ambre", [230, 160, 32]), ("rose", [220, 61, 122]), ("tomate", [229, 72, 59])];
+pub const LANGUES: [(&str, &str); 3] = [("auto", "Comme Windows"), ("fr", "Français"), ("en", "English")];
 pub const LIENS: [(&str, &str); 5] = [("Code sur GitHub", "code"), ("Toutes les versions", "telecharge"), ("Proposer une idée", "idee"), ("Signaler un problème", "bug"), ("Soutenir le projet", "coeur")];
 pub const PLACES: [(&str, &str); 9] = [
     ("tl", "en haut à gauche"), ("t", "en haut au centre"), ("tr", "en haut à droite"), ("l", "sur le côté gauche"), ("r", "sur le côté droit"),
@@ -44,6 +46,7 @@ pub enum Act {
     RaccHaut(bool),
     Grande(bool),
     Accent(u8),
+    Langue(u8),
     Verifier,
     Telecharger,
     Lien(u8),
@@ -155,12 +158,17 @@ fn accent(nom: &str, windows: [u8; 3]) -> ([u8; 4], [u8; 4]) {
 }
 impl D<'_> {
     fn t(&mut self, t: &str, x: f32, y: f32, ta: f32, gras: bool, c: [u8; 4]) {
-        let s = self.e.s;
-        self.textes.push((t.into(), [x, y - ta * 0.74, self.l(t, ta, gras), ta * 0.95]));
+        let (s, t) = (self.e.s, tr(t));
+        self.ecrit(t, x, y, ta, gras, c, s);
+    }
+    /// Un texte déjà traduit.
+    #[allow(clippy::too_many_arguments)]
+    fn ecrit(&mut self, t: &str, x: f32, y: f32, ta: f32, gras: bool, c: [u8; 4], s: f32) {
+        self.textes.push((t.into(), [x, y - ta * 0.74, self.po.largeur(t, ta, gras), ta * 0.95]));
         self.po.texte(&mut self.pm, t, x * s, y * s, ta * s, gras, c, (LR - x - 12.) * s);
     }
     fn l(&self, t: &str, ta: f32, gras: bool) -> f32 {
-        self.po.largeur(t, ta, gras)
+        self.po.largeur(tr(t), ta, gras)
     }
     fn b(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: [u8; 4]) {
         let s = self.e.s;
@@ -180,17 +188,17 @@ impl D<'_> {
     /// Un paragraphe, coupé entre les mots. Renvoie le bas du texte.
     fn para(&mut self, t: &str, x: f32, mut y: f32, w: f32, c: [u8; 4]) -> f32 {
         let mut ligne = String::new();
-        for m in t.split(' ') {
+        for m in tr(t).split(' ') {
             let essai = if ligne.is_empty() { m.to_string() } else { format!("{ligne} {m}") };
-            if self.l(&essai, 13.5, false) > w && !ligne.is_empty() {
-                self.t(&ligne, x, y, 13.5, false, c);
+            if self.po.largeur(&essai, 13.5, false) > w && !ligne.is_empty() {
+                self.ecrit(&ligne, x, y, 13.5, false, c, self.e.s);
                 y += 20.;
                 ligne = m.to_string();
             } else {
                 ligne = essai;
             }
         }
-        self.t(&ligne, x, y, 13.5, false, c);
+        self.ecrit(&ligne, x, y, 13.5, false, c, self.e.s);
         y
     }
     fn bouton(&mut self, a: Act, t: &str, x: f32, y: f32, fort: bool) -> f32 {
@@ -202,7 +210,9 @@ impl D<'_> {
         w
     }
     fn choix(&mut self, nom: &str, y: f32, l: &[(&str, Act, bool)]) {
-        self.t(nom, X, y + 23., 14.5, false, TXT);
+        if !nom.is_empty() {
+            self.t(nom, X, y + 23., 14.5, false, TXT);
+        }
         let ws: Vec<f32> = l.iter().map(|o| self.l(o.0, 13.5, false) + 26.).collect();
         let tot: f32 = ws.iter().sum::<f32>() + 6.;
         let mut x = X + W - tot;
@@ -235,8 +245,8 @@ impl D<'_> {
         let r = if self.sur(Act::Curseur(i)) { 10. } else { 9. };
         plein(&mut self.pm, PathBuilder::from_circle((x + w * k) * s, (y + 18.) * s, r * s), TXT);
         let t = format!("{}{u}", v.round());
-        let l = self.l(&t, 13.5, false);
-        self.t(&t, X + W - l, y + 23., 13.5, false, GRIS);
+        let l = self.po.largeur(&t, 13.5, false);
+        self.ecrit(&t, X + W - l, y + 23., 13.5, false, GRIS, s);
         self.zone(Act::Curseur(i), x, y, w, 36.);
     }
     fn bascule(&mut self, i: u8, y: f32) -> f32 {
@@ -304,7 +314,8 @@ fn dessine<'a>(e: &'a Etat<'a>, po: &'a Polices) -> Option<D<'a>> {
     match e.onglet {
         0 => {
             let ou = PLACES.iter().find(|p| p.0 == c.place).map(|p| p.1).unwrap_or("");
-            d.t(&format!("Ta gélule est {ou}, sur l'écran {}.", e.ecran + 1), X, 86., 15., false, GRIS);
+            let t = tr("Ta gélule est {}, sur l'écran {}.").replacen("{}", tr(ou), 1).replacen("{}", &(e.ecran + 1).to_string(), 1);
+            d.ecrit(&t, X, 86., 15., false, GRIS, s);
             let l = [
                 ("souris", if c.survol { "Passe la souris dessus" } else { "Clique dessus" }, "Elle s'ouvre avec le lecteur, le volume et tes raccourcis."),
                 ("vol", "Tourne la molette", "Ça règle le volume. Un clic sur le haut-parleur coupe le son."),
@@ -364,12 +375,13 @@ fn dessine<'a>(e: &'a Etat<'a>, po: &'a Polices) -> Option<D<'a>> {
                     d.zone(a, px, py, pw, ph);
                 }
                 let nom = format!("{}", i + 1);
-                let l = d.l(&nom, 20., true);
-                d.t(&nom, x + (w - l) / 2., y + 76., 20., true, GRIS);
+                let l = po.largeur(&nom, 20., true);
+                d.ecrit(&nom, x + (w - l) / 2., y + 76., 20., true, GRIS, s);
                 if n < 3 {
-                    d.t(&format!("{lx} × {ly}{}", if *pr { ", principal" } else { "" }), x + 4., y + 196., 13., false, GRIS);
+                    let t = format!("{lx} × {ly}");
+                    d.ecrit(&if *pr { tr("{}, principal").replace("{}", &t) } else { t }, x + 4., y + 196., 13., false, GRIS, s);
                 } else {
-                    d.t(&format!("{lx} × {ly}"), x + 4., y + 194., 13., false, GRIS);
+                    d.ecrit(&format!("{lx} × {ly}"), x + 4., y + 194., 13., false, GRIS, s);
                     if *pr {
                         d.t("principal", x + 4., y + 211., 13., false, GRIS);
                     }
@@ -388,7 +400,8 @@ fn dessine<'a>(e: &'a Etat<'a>, po: &'a Polices) -> Option<D<'a>> {
             }
             d.choix("", 386., &[("En bas", Act::RaccHaut(false), !c.raccourcis_haut), ("En haut", Act::RaccHaut(true), c.raccourcis_haut)]);
             d.t("Raccourcis", X, 410., 16., true, TXT);
-            d.t(&format!("{} sur 4", c.raccourcis.len()), X + 96., 410., 13., false, GRIS);
+            let lt = d.l("Raccourcis", 16., true);
+            d.ecrit(&tr("{} sur 4").replace("{}", &c.raccourcis.len().to_string()), X + lt + 12., 410., 13., false, GRIS, s);
             let lw = (W - 16.) / 3.;
             for (i, r) in RACC.iter().enumerate() {
                 let (x, y) = (X + (i % 3) as f32 * (lw + 8.), 430. + (i / 3) as f32 * 43.);
@@ -426,13 +439,15 @@ fn dessine<'a>(e: &'a Etat<'a>, po: &'a Polices) -> Option<D<'a>> {
                 d.zone(Act::Accent(i as u8), cx - 18., cy - 18., 36., 36.);
             }
             d.t("La dernière suit la couleur de Windows.", X, 291., 13., false, GRIS);
-            d.t("Partager ton style", X, 336., 16., true, TXT);
-            d.t("Copie le code et envoie-le. Celui qui le colle récupère ton style, pas ta place.", X, 357., 13.5, false, GRIS);
-            let w = d.bouton(Act::Copier, "Copier mon style", X, 370., true);
-            d.bouton(Act::Coller, "Coller un style", X + w + 10., 370., false);
-            d.t("Tes réglages sont gardés sur ce PC, même si tu supprimes le programme.", X, 462., 13.5, false, GRIS);
-            let w = d.bouton(Act::Reinit, "Tout réinitialiser", X, 482., false);
-            d.bouton(Act::Quitter, "Quitter Capsody", X + w + 10., 482., false);
+            let f: Vec<_> = LANGUES.iter().enumerate().map(|(i, l)| (l.1, Act::Langue(i as u8), c.langue == l.0)).collect();
+            d.choix("Langue", 304., &f);
+            d.t("Partager ton style", X, 376., 16., true, TXT);
+            d.t("Copie le code et envoie-le. Celui qui le colle récupère ton style, pas ta place.", X, 397., 13.5, false, GRIS);
+            let w = d.bouton(Act::Copier, "Copier mon style", X, 410., true);
+            d.bouton(Act::Coller, "Coller un style", X + w + 10., 410., false);
+            d.t("Tes réglages sont gardés sur ce PC, même si tu supprimes le programme.", X, 482., 13.5, false, GRIS);
+            let w = d.bouton(Act::Reinit, "Tout réinitialiser", X, 498., false);
+            d.bouton(Act::Quitter, "Quitter Capsody", X + w + 10., 498., false);
         }
         7 => {
             let mut y = 78.;
@@ -460,11 +475,11 @@ fn dessine<'a>(e: &'a Etat<'a>, po: &'a Polices) -> Option<D<'a>> {
         _ => {
             d.b(X, 78., W, 96., 18., PANNEAU);
             logo(&mut d.pm, (X + 18.) * s, 96. * s, 60. * s);
-            d.t(concat!("Capsody ", env!("CARGO_PKG_VERSION")), X + 96., 121., 18., true, TXT);
+            d.ecrit(concat!("Capsody ", env!("CARGO_PKG_VERSION")), X + 96., 121., 18., true, TXT, s);
             d.t("Par tomi_tomeh, code ouvert à tous.", X + 96., 145., 13.5, false, GRIS);
             match e.version {
                 Some(v) => {
-                    d.t(&format!("La version {v} est disponible."), X, 212., 15., true, TXT);
+                    d.ecrit(&tr("La version {} est disponible.").replace("{}", v), X, 212., 15., true, TXT, s);
                     d.bouton(Act::Telecharger, "Voir la nouvelle version", X, 226., true);
                 }
                 None => {
@@ -490,7 +505,7 @@ fn dessine<'a>(e: &'a Etat<'a>, po: &'a Polices) -> Option<D<'a>> {
         let a = Act::Onglet(6);
         d.b(20., HR - 74., 180., 50., 12., d.acc);
         d.t("Mise à jour", 34., HR - 53., 14., true, d.encre);
-        d.t(&format!("Version {v}"), 34., HR - 35., 12.5, false, d.encre);
+        d.ecrit(&tr("Version {}").replace("{}", v), 34., HR - 35., 12.5, false, d.encre, s);
         d.zone(a, 20., HR - 74., 180., 50.);
     }
     if e.confirme {
@@ -587,5 +602,31 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn tout_est_traduit_et_tient_en_anglais() {
+        crate::langue::anglais(true);
+        let po = Polices::new();
+        let ec = [(2560, 1440, true), (1920, 1080, false), (1920, 1080, false)];
+        for o in 0..8 {
+            for q in 0..8 {
+                for (forme, fond, survol, n, confirme) in [("carte", "verre", true, 1, false), ("gelule", "noire", false, 3, false), ("languette", "verre", true, 2, true)] {
+                    for v in [None, Some("10.10.10")] {
+                        let c = Cfg { forme: forme.into(), fond: fond.into(), survol, ..Default::default() };
+                        let e = Etat { cfg: &c, media: &demo(), onglet: o, survol: None, ecrans: &ec[..n], ecran: 0, auto: false, bureau: true, demarrer: false, message: "Code copié", ton: Ton::Info, question: Some(q), confirme, s: 1., windows: [0, 60, 90], version: v };
+                        let e = if confirme { e } else { Etat { message: "", ..e } };
+                        let d = dessine(&e, &po).unwrap();
+                        for (i, (t, a)) in d.textes.iter().enumerate() {
+                            assert!(a[0] + a[2] <= LR - 14. && a[1] + a[3] <= HR - 8., "déborde, onglet {o} : {t}");
+                            for (u, b) in &d.textes[i + 1..] {
+                                assert!(!(a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]), "onglet {o} : « {t} » sur « {u} »");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        crate::langue::MANQUE.with(|m| assert!(m.borrow().is_empty(), "à traduire : {:?}", m.borrow()));
+        crate::langue::anglais(false);
     }
 }
