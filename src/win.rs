@@ -106,6 +106,8 @@ struct App {
     fondu: f32,
     fondu0: f32,
     tfondu: Instant,
+    force: bool, // montrée au clavier alors qu'un plein écran la cachait
+    posee: u32,  // raccourci clavier donné à Windows
 }
 /// Fenêtre de paramètres ouverte.
 struct Regl {
@@ -119,6 +121,7 @@ struct Regl {
     ton: Ton,
     question: Option<u8>,
     confirme: bool,
+    capte: bool,
 }
 impl Regl {
     /// Petit message en bas, qui s'en va tout seul.
@@ -446,10 +449,76 @@ impl App {
         choisit_langue(&self.cfg);
         VOL_PC.store(self.cfg.vol_pc, Relaxed);
         LIENS.store(self.cfg.liens, Relaxed);
+        self.pose_touche();
         self.repeint();
         self.veille(true);
         self.affiche();
         self.rythme();
+    }
+    /// Donne le raccourci à Windows. Répond non s'il est déjà pris.
+    fn pose_touche(&mut self) -> bool {
+        let v = if self.regl.as_ref().is_some_and(|r| r.capte) { 0 } else { self.cfg.clavier };
+        if v == self.posee {
+            return true;
+        }
+        unsafe {
+            if self.posee != 0 {
+                let _ = UnregisterHotKey(Some(self.hwnd), 1);
+            }
+            let ok = v == 0 || RegisterHotKey(Some(self.hwnd), 1, HOT_KEY_MODIFIERS(v >> 16) | MOD_NOREPEAT, v & 0xffff).is_ok();
+            self.posee = if ok { v } else { 0 };
+            ok
+        }
+    }
+    /// Le raccourci clavier : montre la gélule si elle est cachée, quelle qu'en soit la raison, sinon la masque.
+    fn montre_ou_masque(&mut self) {
+        if self.montre && !self.silence {
+            self.ouvre(false);
+            if !std::mem::take(&mut self.force) {
+                self.cfg.visible = false;
+            }
+        } else {
+            self.cfg.visible = true;
+            self.force = true;
+            self.actif = Instant::now();
+        }
+        enregistre(&self.cfg);
+        self.regle();
+    }
+    /// Une touche arrive pendant qu'on choisit le raccourci.
+    fn capte_touche(&mut self, t: u32) {
+        if [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].iter().any(|v| v.0 as u32 == t) {
+            return;
+        }
+        let bas = |v: VIRTUAL_KEY| unsafe { GetKeyState(v.0 as i32) < 0 };
+        let m = bas(VK_MENU) as u32 | (bas(VK_CONTROL) as u32) << 1 | (bas(VK_SHIFT) as u32) << 2 | ((bas(VK_LWIN) || bas(VK_RWIN)) as u32) << 3;
+        let avant = self.cfg.clavier;
+        let (dit, ton, fini) = if m == 0 && t == VK_ESCAPE.0 as u32 {
+            ("", Ton::Info, true)
+        } else if m == 0 && (t == VK_BACK.0 as u32 || t == VK_DELETE.0 as u32) {
+            self.cfg.clavier = 0;
+            ("Raccourci enlevé", Ton::Bien, true)
+        } else if !touches_valables(m, t) {
+            ("Celui-là sert déjà ailleurs, ajoute Ctrl, Alt ou Maj", Ton::Rate, false)
+        } else if m & 3 == 3 && ecrit_un_caractere(t, m & 4 != 0) {
+            ("Celui-là écrit un caractère, essaie avec Ctrl et Maj", Ton::Rate, false)
+        } else {
+            self.cfg.clavier = m << 16 | t;
+            ("Raccourci enregistré", Ton::Bien, true)
+        };
+        if let Some(r) = &mut self.regl {
+            r.capte = !fini;
+            r.dis(dit, ton);
+        }
+        if fini && !self.pose_touche() {
+            self.cfg.clavier = avant;
+            if let Some(r) = &mut self.regl {
+                r.capte = true;
+                r.dis("Déjà pris par un autre programme", Ton::Rate);
+            }
+        }
+        enregistre(&self.cfg);
+        self.regle();
     }
     fn repeint(&self) {
         if let Some(r) = &self.regl {
@@ -508,7 +577,9 @@ impl App {
             self.fondu0 = self.fondu;
             self.tfondu = Instant::now();
         }
-        self.cache = !self.ouvert && ((silence && self.fondu <= 0.) || self.plein >= 4 || (self.cfg.suit_barre && p.barre.is_some() && !p.barre_visible));
+        let gene = self.plein >= 4 || (self.cfg.suit_barre && p.barre.is_some() && !p.barre_visible);
+        self.force &= gene;
+        self.cache = !self.ouvert && ((silence && self.fondu <= 0.) || (gene && !self.force));
         let montre = self.cfg.visible && !self.cache;
         if montre != self.montre {
             self.montre = montre;
@@ -736,7 +807,15 @@ impl App {
         self.actif = Instant::now(); // on laisse voir l'effet du réglage
         let mut dit = "";
         let mut ton = Ton::Bien;
+        if let Some(r) = &mut self.regl {
+            r.capte = a == Act::Touche;
+        }
         match a {
+            Act::Touche => {}
+            Act::SansTouche => {
+                self.cfg.clavier = 0;
+                dit = "Raccourci enlevé";
+            }
             Act::Onglet(i) => {
                 if let Some(r) = &mut self.regl {
                     r.onglet = i;
@@ -1038,7 +1117,7 @@ fn ouvre_reglages(parent: HWND, onglet: u8) {
         let Ok(f) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("CapsodyReglages"), PCWSTR(titre.as_ptr()), st, t.left + (tw as i32 - w) / 2, t.top + (th as i32 - h) / 2, w, h, None, None, Some(inst.into()), None) else { return };
         let on = windows::core::BOOL(1);
         let _ = DwmSetWindowAttribute(f, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as _, 4);
-        avec(|a| a.regl = Some(Regl { hwnd: f, s, onglet, survol: None, zones: vec![], tient: None, message: String::new(), ton: Ton::Info, question: None, confirme: false }));
+        avec(|a| a.regl = Some(Regl { hwnd: f, s, onglet, survol: None, zones: vec![], tient: None, message: String::new(), ton: Ton::Info, question: None, confirme: false, capte: false }));
         let _ = ShowWindow(f, SW_SHOW);
         let _ = SetForegroundWindow(f);
         let _ = parent;
@@ -1060,7 +1139,8 @@ unsafe extern "system" fn proc_reglages(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 media.pos = a.position();
                 let nouv = NOUVELLE.lock().unwrap().as_ref().map(|n| n.0.clone());
                 let Some(r) = &a.regl else { return };
-                let e = regl::Etat { cfg: &a.cfg, media: &media, onglet: r.onglet, survol: r.survol, ecrans: &l, ecran, auto: auto_actif(), bureau: raccourci_existe(true), demarrer: raccourci_existe(false), message: &r.message, ton: r.ton, question: r.question, confirme: r.confirme, s: r.s, windows: accent_windows(), version: nouv.as_deref() };
+                let clavier = nom_touches(a.cfg.clavier);
+                let e = regl::Etat { cfg: &a.cfg, media: &media, onglet: r.onglet, survol: r.survol, ecrans: &l, ecran, auto: auto_actif(), bureau: raccourci_existe(true), demarrer: raccourci_existe(false), message: &r.message, ton: r.ton, clavier: &clavier, capte: r.capte, question: r.question, confirme: r.confirme, s: r.s, windows: accent_windows(), version: nouv.as_deref() };
                 if let Some((pm, z)) = regl::dessine_reglages(&e, &a.po) {
                     let (w, hh) = (pm.width() as i32, pm.height() as i32);
                     let d: Vec<u8> = pm.data().chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
@@ -1134,6 +1214,17 @@ unsafe extern "system" fn proc_reglages(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 a.repeint();
             });
         }
+        WM_KEYDOWN | WM_SYSKEYDOWN if avec(|a| a.regl.as_ref().is_some_and(|r| r.capte)) == Some(true) => {
+            avec(|a| a.capte_touche(wp.0 as u32));
+        }
+        WM_SYSCHAR if wp.0 != 32 => {} // sinon Windows fait un bip
+        WM_KILLFOCUS => {
+            avec(|a| {
+                if a.regl.as_mut().is_some_and(|r| std::mem::take(&mut r.capte)) {
+                    a.regle();
+                }
+            });
+        }
         WM_KEYDOWN if wp.0 == VK_ESCAPE.0 as usize => {
             // Échap ferme d'abord la question posée, puis la fenêtre.
             let question = avec(|a| {
@@ -1149,12 +1240,43 @@ unsafe extern "system" fn proc_reglages(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         WM_DESTROY => {
             avec(|a| {
                 a.regl = None;
+                a.pose_touche();
                 enregistre(&a.cfg);
             });
         }
         _ => return DefWindowProcW(h, m, wp, lp),
     }
     LRESULT(0)
+}
+/// Ctrl + Alt, c'est AltGr : sur un clavier français, Ctrl + Alt + E écrit un euro.
+fn ecrit_un_caractere(t: u32, maj: bool) -> bool {
+    unsafe {
+        let mut e = [0u8; 256];
+        e[VK_CONTROL.0 as usize] = 0x80;
+        e[VK_MENU.0 as usize] = 0x80;
+        e[VK_SHIFT.0 as usize] = if maj { 0x80 } else { 0 };
+        let mut b = [0u16; 8];
+        let n = ToUnicode(t, MapVirtualKeyW(t, MAPVK_VK_TO_VSC), Some(&e), &mut b, 4);
+        n < 0 || (n > 0 && b[0] >= 32)
+    }
+}
+/// « Ctrl + Maj + F8 ». Le nom des touches vient de Windows, dans la langue du clavier.
+fn nom_touches(v: u32) -> String {
+    let t = v & 0xffff;
+    if t == 0 {
+        return String::new();
+    }
+    let mut l: Vec<String> = [(2, "Ctrl"), (1, "Alt"), (4, tr("Maj")), (8, "Windows")].iter().filter(|m| v >> 16 & m.0 != 0).map(|m| m.1.to_string()).collect();
+    l.push(if (0x70..=0x87).contains(&t) {
+        format!("F{}", t - 0x6f)
+    } else {
+        // Les flèches et le pavé Inser, Suppr... ont le même code que le pavé numérique, au bit 24 près.
+        let etendue = (0x21..=0x2e).contains(&t) as u32;
+        let mut b = [0u16; 32];
+        let n = unsafe { GetKeyNameTextW(((MapVirtualKeyW(t, MAPVK_VK_TO_VSC) << 16) | etendue << 24) as i32, &mut b) };
+        if n > 0 { String::from_utf16_lossy(&b[..n as usize]) } else { format!("n° {t}") }
+    });
+    l.join(" + ")
 }
 fn dessus(h: HWND) -> bool {
     unsafe {
@@ -1388,6 +1510,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             });
             ouvre_reglages(h, 0);
         }
+        WM_HOTKEY => drop(avec(|a| a.montre_ou_masque())),
         WM_MBUTTONDOWN => drop(avec(|a| drop(a.tx.send(Cmd::Muet)))),
         WM_RBUTTONUP => menu(h),
         ICONE => match lp.0 as u32 {
@@ -1462,7 +1585,7 @@ pub fn lance(demo: bool) {
             glisse: None, glisse_pos: 0., vol_ouvert: false, menu: false, montre: false, cache: false, barre_claire: false, cadence: 0, seconde: -1,
             msg_barre: RegisterWindowMessageW(w!("TaskbarCreated")),
             hombre, cle_ombre: None, va: 0., va0: 0., tva: Instant::now(), debut_titre: Instant::now(), defile: false, regl: None, couvre: None, barre_perdue: 0, plein: 0,
-            actif: Instant::now(), silence: false, fondu: 1., fondu0: 1., tfondu: Instant::now(),
+            actif: Instant::now(), silence: false, fondu: 1., fondu0: 1., tfondu: Instant::now(), force: false, posee: 0,
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
         icone_zone(hwnd, true);

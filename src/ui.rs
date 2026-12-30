@@ -42,6 +42,16 @@ pub struct Cfg {
     pub maj: bool, // prévenir des nouvelles versions
     pub maj_vue: String,
     pub langue: String, // auto, fr, en
+    pub clavier: u32, // raccourci pour montrer ou masquer : touches de maintien << 16 | touche, 0 = aucun
+}
+/// Une combinaison qui ne gêne pas les autres programmes. Maintien : 1 Alt, 2 Ctrl, 4 Maj, 8 Windows.
+pub fn touches_valables(maintien: u32, touche: u32) -> bool {
+    match touche {
+        0x7c..=0x87 => true, // F13 à F24 : personne ne s'en sert, sauf les Stream Deck
+        0x73 if maintien == 1 => false, // Alt + F4
+        0x70..=0x7b => maintien != 0,
+        _ => maintien.count_ones() >= 2,
+    }
 }
 /// Raccourcis disponibles : identifiant, picto, nom, nom court.
 pub const RACC: [(&str, &str, &str, &str); 10] = [
@@ -91,6 +101,7 @@ impl Default for Cfg {
             maj: true,
             maj_vue: String::new(),
             langue: "auto".into(),
+            clavier: 0,
         }
     }
 }
@@ -961,6 +972,14 @@ pub fn demo() -> Media {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn raccourci_clavier_sans_danger() {
+        assert!(!touches_valables(2, 0x43)); // Ctrl + C
+        assert!(!touches_valables(4, 0x41)); // Maj + A
+        assert!(!touches_valables(0, 0x74)); // F5
+        assert!(!touches_valables(1, 0x73)); // Alt + F4
+        assert!(touches_valables(6, 0x43) && touches_valables(2, 0x77) && touches_valables(0, 0x7c));
+    }
     #[test]
     fn code_de_la_maquette() {
         // {"shp":"Gélule","ir":999,"skin":"Noire","eq":false} encodé comme btoa()

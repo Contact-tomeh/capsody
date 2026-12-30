@@ -53,6 +53,8 @@ pub enum Act {
     Question(u8),
     ReinitOui,
     ReinitNon,
+    Touche,
+    SansTouche,
 }
 /// Couleur du petit message : simple info, réussite, échec.
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -123,6 +125,8 @@ pub struct Etat<'a> {
     pub demarrer: bool,
     pub message: &'a str,
     pub ton: Ton,
+    pub clavier: &'a str, // le raccourci en toutes lettres, vide s'il n'y en a pas
+    pub capte: bool,      // on attend que tu appuies sur les touches
     pub question: Option<u8>,
     pub confirme: bool, // la remise à zéro attend une réponse
     pub s: f32,
@@ -443,13 +447,16 @@ fn dessine<'a>(e: &'a Etat<'a>, po: &'a Polices) -> Option<D<'a>> {
             d.t("La dernière suit la couleur de Windows.", X, 291., 13., false, GRIS);
             let f: Vec<_> = LANGUES.iter().enumerate().map(|(i, l)| (l.1, Act::Langue(i as u8), c.langue == l.0)).collect();
             d.choix("Langue", 304., &f);
-            d.t("Partager ton style", X, 376., 16., true, TXT);
-            d.t("Copie le code et envoie-le. Celui qui le colle récupère ton style, pas ta place.", X, 397., 13.5, false, GRIS);
-            let w = d.bouton(Act::Copier, "Copier mon style", X, 410., true);
-            d.bouton(Act::Coller, "Coller un style", X + w + 10., 410., false);
-            d.t("Tes réglages sont gardés sur ce PC, même si tu supprimes le programme.", X, 482., 13.5, false, GRIS);
-            let w = d.bouton(Act::Reinit, "Tout réinitialiser", X, 498., false);
-            d.bouton(Act::Quitter, "Quitter Capsody", X + w + 10., 498., false);
+            let t = if e.capte { "Appuie sur les touches..." } else if e.clavier.is_empty() { "Choisir" } else { e.clavier };
+            let l = [(t, Act::Touche, e.capte || !e.clavier.is_empty()), ("Enlever", Act::SansTouche, false)];
+            d.choix("Raccourci pour l'afficher ou la masquer", 344., &l[..if e.capte || e.clavier.is_empty() { 1 } else { 2 }]);
+            d.t("Partager ton style", X, 414., 16., true, TXT);
+            d.t("Copie le code et envoie-le. Celui qui le colle récupère ton style, pas ta place.", X, 435., 13.5, false, GRIS);
+            let w = d.bouton(Act::Copier, "Copier mon style", X, 448., true);
+            d.bouton(Act::Coller, "Coller un style", X + w + 10., 448., false);
+            d.t("Tes réglages sont gardés sur ce PC, même si tu supprimes le programme.", X, 516., 13.5, false, GRIS);
+            let w = d.bouton(Act::Reinit, "Tout réinitialiser", X, 530., false);
+            d.bouton(Act::Quitter, "Quitter Capsody", X + w + 10., 530., false);
         }
         7 => {
             let mut y = 78.;
@@ -574,7 +581,7 @@ mod tests {
                 let ec = vec![(2560, 1440, true); n];
                 for o in 0..8 {
                     let c = Cfg { forme: forme.into(), ..Default::default() };
-                    let (pm, z) = dessine_reglages(&Etat { cfg: &c, media: &m, onglet: o, survol: None, ecrans: &ec, ecran: 0, auto: false, bureau: true, demarrer: false, message: "Test", ton: Ton::Bien, question: Some(7), confirme: n == 2, s: 1.25, windows: [0, 60, 90], version: Some("9.9.9") }, &po).unwrap();
+                    let (pm, z) = dessine_reglages(&Etat { cfg: &c, media: &m, onglet: o, survol: None, ecrans: &ec, ecran: 0, auto: false, bureau: true, demarrer: false, message: "Test", ton: Ton::Bien, clavier: "Ctrl + F8", capte: n == 1, question: Some(7), confirme: n == 2, s: 1.25, windows: [0, 60, 90], version: Some("9.9.9") }, &po).unwrap();
                     for (a, r) in z {
                         assert!(r[0] >= 0. && r[1] >= 0. && r[0] + r[2] <= pm.width() as f32 && r[1] + r[3] <= pm.height() as f32, "{a:?}");
                     }
@@ -590,7 +597,7 @@ mod tests {
         for (o, n, q, v) in (0..8).flat_map(|o| (1..5).flat_map(move |n| (0..9).flat_map(move |q| [None, Some("10.10.10")].map(move |v| (o, n, q, v))))) {
             for (forme, fond) in [("carte", "verre"), ("gelule", "noire")] {
                 let c = Cfg { forme: forme.into(), fond: fond.into(), place: "k".into(), ..Default::default() };
-                let e = Etat { cfg: &c, media: &m, onglet: o, survol: None, ecrans: &ec[..n], ecran: 0, auto: false, bureau: true, demarrer: false, message: "", ton: Ton::Info, question: (q < 8).then_some(q), confirme: false, s: 1., windows: [0, 60, 90], version: v };
+                let e = Etat { cfg: &c, media: &m, onglet: o, survol: None, ecrans: &ec[..n], ecran: 0, auto: false, bureau: true, demarrer: false, message: "", ton: Ton::Info, clavier: ["", "Ctrl + Alt + Maj + PAGE SUIVANTE"][n % 2], capte: false, question: (q < 8).then_some(q), confirme: false, s: 1., windows: [0, 60, 90], version: v };
                 let d = dessine(&e, &po).unwrap();
                 for (i, (t, a)) in d.textes.iter().enumerate() {
                     assert!(a[0] + a[2] <= LR - 14. && a[1] + a[3] <= HR - 8., "déborde, onglet {o} : {t}");
@@ -615,7 +622,7 @@ mod tests {
                 for (forme, fond, survol, n, confirme) in [("carte", "verre", true, 1, false), ("gelule", "noire", false, 3, false), ("languette", "verre", true, 2, true)] {
                     for v in [None, Some("10.10.10")] {
                         let c = Cfg { forme: forme.into(), fond: fond.into(), survol, ..Default::default() };
-                        let e = Etat { cfg: &c, media: &demo(), onglet: o, survol: None, ecrans: &ec[..n], ecran: 0, auto: false, bureau: true, demarrer: false, message: "Code copié", ton: Ton::Info, question: Some(q), confirme, s: 1., windows: [0, 60, 90], version: v };
+                        let e = Etat { cfg: &c, media: &demo(), onglet: o, survol: None, ecrans: &ec[..n], ecran: 0, auto: false, bureau: true, demarrer: false, message: "Code copié", ton: Ton::Info, clavier: "", capte: confirme, question: Some(q), confirme, s: 1., windows: [0, 60, 90], version: v };
                         let e = if confirme { e } else { Etat { message: "", ..e } };
                         let d = dessine(&e, &po).unwrap();
                         for (i, (t, a)) in d.textes.iter().enumerate() {

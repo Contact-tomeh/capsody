@@ -121,7 +121,7 @@ fn main() {
         }
         for o in 0..8 {
             let c = base("gelule", "k");
-            let e = regl::Etat { cfg: &c, media: &morceau(0), onglet: o, survol: None, ecrans: &[(2560, 1440, true), (1920, 1080, false)], ecran: 0, auto: true, bureau: true, demarrer: false, message: "", ton: regl::Ton::Info, question: Some(1), confirme: false, s: 1.5, windows: [0, 120, 212], version: None };
+            let e = regl::Etat { cfg: &c, media: &morceau(0), onglet: o, survol: None, ecrans: &[(2560, 1440, true), (1920, 1080, false)], ecran: 0, auto: true, bureau: true, demarrer: false, message: "", ton: regl::Ton::Info, clavier: if l == "en" { "Ctrl + Shift + F8" } else { "Ctrl + Maj + F8" }, capte: false, question: Some(1), confirme: false, s: 1.5, windows: [0, 120, 212], version: None };
             regl::dessine_reglages(&e, &po).unwrap().0.save_png(format!("{l}-reglages{o}.png")).unwrap();
         }
     }

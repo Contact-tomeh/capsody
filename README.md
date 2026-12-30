@@ -22,6 +22,7 @@ Capsody shows what is playing on your PC and lets you control it without leaving
 - Click the cover or title to open the song in Apple Music, or to go back to the tab of your video
 - Eight positions per screen, plus the taskbar, with several monitors and different scalings
 - Adapts to Windows 10 and 11 taskbars, centered or left aligned, hidden or not
+- A keyboard shortcut of your choice to show or hide it, even over a borderless game
 - Can hide when nothing is playing, and come back with the sound
 - Hides in full screen games and movies, and has a performance mode without animations
 - English and French, following Windows
