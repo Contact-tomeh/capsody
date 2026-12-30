@@ -21,6 +21,7 @@ pub struct Cfg {
     pub survol: bool,
     pub suit_barre: bool,
     pub cache_plein_ecran: bool,
+    pub cache_silence: bool, // disparaît quand rien ne joue
     pub barres: bool,
     pub titre: bool,
     pub progression: bool,
@@ -69,6 +70,7 @@ impl Default for Cfg {
             survol: true,
             suit_barre: false,
             cache_plein_ecran: true,
+            cache_silence: false,
             barres: true,
             titre: true,
             progression: true,

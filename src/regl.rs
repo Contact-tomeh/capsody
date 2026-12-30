@@ -76,7 +76,7 @@ pub fn curseur(c: &mut Cfg, i: u8) -> &mut f32 {
     }
 }
 /// Interrupteurs : nom, explication.
-pub const BASCULES: [(&str, &str); 14] = [
+pub const BASCULES: [(&str, &str); 15] = [
     ("S'ouvre au survol", "Sinon, il faut cliquer dessus."),
     ("Se cache avec la barre des tâches", "Utile si ta barre se masque toute seule."),
     ("Se cache en plein écran", "Pour les jeux et les films."),
@@ -91,6 +91,7 @@ pub const BASCULES: [(&str, &str); 14] = [
     ("Prévenir des nouvelles versions", "Demande à GitHub toutes les 6 heures."),
     ("Raccourci sur le bureau", ""),
     ("Dans le menu Démarrer", ""),
+    ("Se cache quand rien ne joue", "Après 10 secondes de silence. Elle revient dès que ça joue."),
 ];
 pub fn bascule(c: &mut Cfg, i: u8) -> Option<&mut bool> {
     Some(match i {
@@ -105,6 +106,7 @@ pub fn bascule(c: &mut Cfg, i: u8) -> Option<&mut bool> {
         8 => &mut c.liens,
         9 => &mut c.perf,
         11 => &mut c.maj,
+        14 => &mut c.cache_silence,
         _ => return None, // démarrage et raccourcis : c'est Windows qui sait
     })
 }
@@ -388,7 +390,7 @@ fn dessine<'a>(e: &'a Etat<'a>, po: &'a Polices) -> Option<D<'a>> {
                 }
             }
             let mut y = 336.;
-            for i in [0, 1, 2] {
+            for i in [0, 14, 2, 1] {
                 y += d.bascule(i, y) + 8.;
             }
         }

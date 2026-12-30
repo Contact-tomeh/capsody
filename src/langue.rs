@@ -114,6 +114,8 @@ const EN: &[(&str, &str)] = &[
     ("Utile si ta barre se masque toute seule.", "Useful if your taskbar hides by itself."),
     ("Se cache en plein écran", "Hide in full screen"),
     ("Pour les jeux et les films.", "For games and movies."),
+    ("Se cache quand rien ne joue", "Hide when nothing is playing"),
+    ("Après 10 secondes de silence. Elle revient dès que ça joue.", "After 10 seconds of silence. It comes back as soon as something plays."),
     // Contenu
     ("Titre du morceau", "Song title"),
     ("Avancement sous le titre", "Progress under the title"),

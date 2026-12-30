@@ -22,6 +22,7 @@ Capsody affiche ce qui joue sur ton PC et te laisse le contrôler sans quitter c
 - Un clic sur la pochette ou le titre ouvre le morceau dans Apple Music, ou ramène à l'onglet de ta vidéo
 - Huit places par écran, plus la barre des tâches, avec plusieurs écrans
 - S'adapte aux barres des tâches de Windows 10 et 11, centrées ou à gauche, masquées ou non
+- Peut se cacher quand rien ne joue, et revenir avec le son
 - Se cache dans les jeux et les films en plein écran, et a un mode perf sans animation
 - Français et anglais, selon la langue de Windows
 

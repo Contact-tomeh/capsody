@@ -101,6 +101,11 @@ struct App {
     couvre: Option<isize>,
     barre_perdue: u8,
     plein: u8,
+    actif: Instant, // dernière fois que ça jouait, ou que tu t'en servais
+    silence: bool,
+    fondu: f32,
+    fondu0: f32,
+    tfondu: Instant,
 }
 /// Fenêtre de paramètres ouverte.
 struct Regl {
@@ -410,7 +415,7 @@ fn choisit_langue(c: &Cfg) {
 
 impl App {
     fn anime(&self) -> bool {
-        self.p != if self.ouvert { 1. } else { 0. } || self.va != if self.vol_ouvert { 1. } else { 0. }
+        self.p != if self.ouvert { 1. } else { 0. } || self.va != if self.vol_ouvert { 1. } else { 0. } || self.fondu != if self.silence { 0. } else { 1. }
     }
     fn volume_deplie(&mut self, v: bool) {
         if v != self.vol_ouvert {
@@ -494,7 +499,16 @@ impl App {
         let claire = reg_u32(CLE_THEME, w!("SystemUsesLightTheme")).unwrap_or(0) == 1;
         let change = change || claire != self.barre_claire;
         self.barre_claire = claire;
-        self.cache = !self.ouvert && (self.plein >= 4 || (self.cfg.suit_barre && p.barre.is_some() && !p.barre_visible));
+        if self.etat.media.joue || self.ouvert || self.menu || self.sur {
+            self.actif = Instant::now();
+        }
+        let silence = self.cfg.cache_silence && self.actif.elapsed().as_secs() >= 10;
+        if silence != self.silence {
+            self.silence = silence;
+            self.fondu0 = self.fondu;
+            self.tfondu = Instant::now();
+        }
+        self.cache = !self.ouvert && ((silence && self.fondu <= 0.) || self.plein >= 4 || (self.cfg.suit_barre && p.barre.is_some() && !p.barre_visible));
         let montre = self.cfg.visible && !self.cache;
         if montre != self.montre {
             self.montre = montre;
@@ -544,8 +558,14 @@ impl App {
     }
     fn affiche(&mut self) {
         if !self.montre {
+            self.fondu = if self.silence { 0. } else { 1. };
             self.cache_ombre();
             return;
+        }
+        let bf = if self.silence { 0. } else { 1. };
+        if self.fondu != bf {
+            let k = if self.cfg.perf { 1. } else { (self.tfondu.elapsed().as_secs_f32() / 0.25).min(1.) };
+            self.fondu = if k >= 1. { bf } else { self.fondu0 + (bf - self.fondu0) * k };
         }
         let bva = if self.vol_ouvert { 1. } else { 0. };
         if self.va != bva {
@@ -575,7 +595,12 @@ impl App {
             survol: self.survol, sur: self.sur, t: if self.cfg.perf { 0. } else { self.debut.elapsed().as_secs_f32() },
             tt: self.debut_titre.elapsed().as_secs_f32(),
         };
-        let Some(img) = dessine(&vue, &self.po) else { return };
+        let Some(mut img) = dessine(&vue, &self.po) else { return };
+        if self.fondu < 1. {
+            for o in img.pm.data_mut() {
+                *o = (*o as f32 * self.fondu) as u8;
+            }
+        }
         let z = pose.zone;
         let (l, t, r, b) = (z.left as f32, z.top as f32, z.right as f32, z.bottom as f32);
         let (x, y) = if let Some(hb) = pose.barre {
@@ -593,7 +618,7 @@ impl App {
         let (x, y) = (x.round(), y.round());
         envoie(self.hwnd, &img.pm, x as i32, y as i32);
         // Posée sur la barre des tâches, la gélule fermée n'a pas d'ombre.
-        let f = self.cfg.ombre / 100. * if vue.barre { self.p } else { 0.7 + 0.3 * self.p };
+        let f = self.fondu * self.cfg.ombre / 100. * if vue.barre { self.p } else { 0.7 + 0.3 * self.p };
         if f < 0.01 {
             return self.cache_ombre();
         }
@@ -708,6 +733,7 @@ impl App {
         }
     }
     fn action(&mut self, a: Act) {
+        self.actif = Instant::now(); // on laisse voir l'effet du réglage
         let mut dit = "";
         let mut ton = Ton::Bien;
         match a {
@@ -913,13 +939,13 @@ fn presse_papiers(h: HWND) -> Option<String> {
 
 /// Menu court du clic droit. Il tourne sa propre boucle : l'appli ne doit pas être empruntée pendant ce temps.
 fn menu(hwnd: HWND) {
-    let Some(c) = avec(|a| {
+    let Some((c, vue)) = avec(|a| {
         a.menu = true;
-        a.cfg.clone()
+        (a.cfg.clone(), a.cfg.visible && !a.silence)
     }) else { return };
     let choix = unsafe {
         let m = CreatePopupMenu().unwrap_or_default();
-        for (id, t, k) in [(1usize, "Paramètres", false), (2, "Mode perf", c.perf), (3, if c.visible { "Masquer" } else { "Afficher" }, false), (4, "Quitter", false)] {
+        for (id, t, k) in [(1usize, "Paramètres", false), (2, "Mode perf", c.perf), (3, if vue { "Masquer" } else { "Afficher" }, false), (4, "Quitter", false)] {
             let t = large(tr(t));
             let _ = AppendMenuW(m, MF_STRING | if k { MF_CHECKED } else { MF_UNCHECKED }, id, PCWSTR(t.as_ptr()));
         }
@@ -940,7 +966,10 @@ fn menu(hwnd: HWND) {
         a.menu = false;
         match choix {
             2 => a.cfg.perf = !a.cfg.perf,
-            3 => a.cfg.visible = !a.cfg.visible,
+            3 => {
+                a.cfg.visible = !vue;
+                a.actif = Instant::now();
+            }
             _ => {}
         }
         if choix == 2 || choix == 3 {
@@ -953,7 +982,7 @@ fn menu(hwnd: HWND) {
     });
     match choix {
         1 => ouvre_reglages(hwnd, 1),
-        3 if c.visible => bulle(hwnd, "Capsody est masqué", "Clique sur son icône ici, près de l'heure, ou relance le programme pour le retrouver."),
+        3 if vue => bulle(hwnd, "Capsody est masqué", "Clique sur son icône ici, près de l'heure, ou relance le programme pour le retrouver."),
         4 => unsafe {
             let _ = DestroyWindow(hwnd);
         },
@@ -1165,6 +1194,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                     a.debut_titre = Instant::now();
                 }
                 a.etat = n;
+                if a.silence && a.etat.media.joue {
+                    a.veille(false);
+                }
                 if a.glisse == Some(Hit::VolBarre) {
                     a.etat.vol = vol;
                 }
@@ -1350,6 +1382,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         REVEIL => {
             avec(|a| {
                 a.cfg.visible = true;
+                a.actif = Instant::now();
                 enregistre(&a.cfg);
                 a.regle();
             });
@@ -1361,7 +1394,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             WM_RBUTTONUP => menu(h),
             NIN_BALLOONUSERCLICK if NOUVELLE.lock().unwrap().is_some() => ouvre_reglages(h, 6),
             WM_LBUTTONUP => drop(avec(|a| {
-                a.cfg.visible = !a.cfg.visible;
+                // Cachée par le silence, un clic la ramène au lieu de la masquer pour de bon.
+                a.cfg.visible = !a.cfg.visible || a.silence;
+                a.actif = Instant::now();
                 enregistre(&a.cfg);
                 a.regle();
             })),
@@ -1427,6 +1462,7 @@ pub fn lance(demo: bool) {
             glisse: None, glisse_pos: 0., vol_ouvert: false, menu: false, montre: false, cache: false, barre_claire: false, cadence: 0, seconde: -1,
             msg_barre: RegisterWindowMessageW(w!("TaskbarCreated")),
             hombre, cle_ombre: None, va: 0., va0: 0., tva: Instant::now(), debut_titre: Instant::now(), defile: false, regl: None, couvre: None, barre_perdue: 0, plein: 0,
+            actif: Instant::now(), silence: false, fondu: 1., fondu0: 1., tfondu: Instant::now(),
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
         icone_zone(hwnd, true);

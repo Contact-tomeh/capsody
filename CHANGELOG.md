@@ -6,6 +6,7 @@ First public release.
 
 - English and French, following Windows, with a setting to choose.
 - The pill no longer blinks or jumps when you switch windows, and comes back in front right away.
+- New option: hide when nothing is playing, and come back with the sound.
 - Better with a hidden taskbar on several screens.
 
 ## Before that

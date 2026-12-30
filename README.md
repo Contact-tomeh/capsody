@@ -22,6 +22,7 @@ Capsody shows what is playing on your PC and lets you control it without leaving
 - Click the cover or title to open the song in Apple Music, or to go back to the tab of your video
 - Eight positions per screen, plus the taskbar, with several monitors and different scalings
 - Adapts to Windows 10 and 11 taskbars, centered or left aligned, hidden or not
+- Can hide when nothing is playing, and come back with the sound
 - Hides in full screen games and movies, and has a performance mode without animations
 - English and French, following Windows
 
@@ -78,7 +79,7 @@ The code is open, so anyone can check.
 
 ## Help
 
-**I can't see Capsody anymore.** Start the app again, or click its icon near the clock. It is sometimes tucked behind the small arrow.
+**I can't see Capsody anymore.** Start the app again, or click its icon near the clock. It is sometimes tucked behind the small arrow. If **Hide when nothing is playing** is on, it also comes back as soon as something plays.
 
 **My music is playing but nothing shows up.** Restart the music app, then try a video. If the video shows up, the app is not reporting anything to Windows.
 
