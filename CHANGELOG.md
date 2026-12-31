@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1
+
+- The pill now shows up by itself when Windows starts, even if it was hidden before.
+- The icon near the clock is added again if Windows was not ready.
+
 ## 0.8.0
 
 First public release.

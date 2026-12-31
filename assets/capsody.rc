@@ -1,12 +1,12 @@
 1 ICON "assets/capsody.ico"
 1 VERSIONINFO
-FILEVERSION 0,8,0,0
-PRODUCTVERSION 0,8,0,0
+FILEVERSION 0,8,1,0
+PRODUCTVERSION 0,8,1,0
 BEGIN
   BLOCK "StringFileInfo" BEGIN BLOCK "040C04B0" BEGIN
     VALUE "FileDescription", "Capsody"
     VALUE "ProductName", "Capsody"
-    VALUE "FileVersion", "0.8.0"
+    VALUE "FileVersion", "0.8.1"
     VALUE "OriginalFilename", "capsody.exe"
   END END
   BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x040C, 0x04B0 END

@@ -108,6 +108,9 @@ struct App {
     tfondu: Instant,
     force: bool, // montrée au clavier alors qu'un plein écran la cachait
     posee: u32,  // raccourci clavier donné à Windows
+    lancee: Instant,
+    tours: u32,
+    icone: bool, // l'icône près de l'heure est bien posée
 }
 /// Fenêtre de paramètres ouverte.
 struct Regl {
@@ -581,7 +584,19 @@ impl App {
         self.force &= gene;
         self.cache = !self.ouvert && ((silence && self.fondu <= 0.) || (gene && !self.force));
         let montre = self.cfg.visible && !self.cache;
-        if montre != self.montre {
+        // À l'ouverture de Windows, le bureau et les écrans se mettent en place après nous et peuvent
+        // avaler la fenêtre ou l'icône. Pendant deux minutes, on repose tout régulièrement.
+        self.tours = self.tours.wrapping_add(1);
+        let reprise = self.tours % 8 == 0 && self.lancee.elapsed().as_secs() < 120;
+        if reprise {
+            self.couvre = None;
+            if !self.icone {
+                self.icone = icone_zone(self.hwnd, true);
+            }
+        }
+        let force = force || (reprise && montre);
+        let perdue = montre && unsafe { !IsWindowVisible(self.hwnd).as_bool() };
+        if montre != self.montre || perdue {
             self.montre = montre;
             unsafe {
                 let _ = ShowWindow(self.hwnd, if montre { SW_SHOWNOACTIVATE } else { SW_HIDE });
@@ -1284,7 +1299,7 @@ fn dessus(h: HWND) -> bool {
         GetCursorPos(&mut p).is_ok() && GetWindowRect(h, &mut r).is_ok() && p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
     }
 }
-fn icone_zone(h: HWND, ajoute: bool) {
+fn icone_zone(h: HWND, ajoute: bool) -> bool {
     unsafe {
         let mut n = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 1, uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage: ICONE, ..Default::default() };
         let m = GetModuleHandleW(None).unwrap_or_default();
@@ -1292,7 +1307,7 @@ fn icone_zone(h: HWND, ajoute: bool) {
         for (d, c) in n.szTip.iter_mut().zip("Capsody".encode_utf16()) {
             *d = c;
         }
-        let _ = Shell_NotifyIconW(if ajoute { NIM_ADD } else { NIM_DELETE }, &n);
+        Shell_NotifyIconW(if ajoute { NIM_ADD } else { NIM_DELETE }, &n).as_bool()
     }
 }
 
@@ -1579,7 +1594,9 @@ pub fn lance(demo: bool) {
         let (tx, rx) = channel();
         reprend_ancien();
         suit_exe();
-        let cfg = charge();
+        let mut cfg = charge();
+        // Masquée hier ne veut pas dire masquée pour toujours : au lancement, elle se montre.
+        cfg.visible = true;
         choisit_langue(&cfg);
         let vide = Pose { zone: RECT::default(), marge: 0., s: 1., barre: None, x_barre: 0., a_droite: false, barre_visible: true };
         let app = App {
@@ -1588,11 +1605,13 @@ pub fn lance(demo: bool) {
             glisse: None, glisse_pos: 0., vol_ouvert: false, menu: false, montre: false, cache: false, barre_claire: false, cadence: 0, seconde: -1,
             msg_barre: RegisterWindowMessageW(w!("TaskbarCreated")),
             hombre, cle_ombre: None, va: 0., va0: 0., tva: Instant::now(), debut_titre: Instant::now(), defile: false, regl: None, couvre: None, barre_perdue: 0, plein: 0,
-            actif: Instant::now(), silence: false, fondu: 1., fondu0: 1., tfondu: Instant::now(), force: false, posee: 0,
+            actif: Instant::now() + std::time::Duration::from_secs(20), silence: false, fondu: 1., fondu0: 1., tfondu: Instant::now(), force: false, posee: 0,
+            lancee: Instant::now(), tours: 0, icone: false,
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
-        icone_zone(hwnd, true);
+        let posee = icone_zone(hwnd, true);
         avec(|a| {
+            a.icone = posee;
             a.regle();
         });
         ecoute_fenetres(hwnd, true);
